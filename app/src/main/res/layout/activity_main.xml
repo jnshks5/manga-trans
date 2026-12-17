@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fitsSystemWindows="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:id="@+id/status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            android:paddingBottom="8dp" />
+
+        <Button
+            android:id="@+id/openA11y"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="접근성 설정에서 서비스 켜기/끄기" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingTop="20dp"
+            android:text="원문 언어"
+            android:textStyle="bold" />
+
+        <RadioGroup
+            android:id="@+id/langGroup"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+            <RadioButton android:id="@+id/langJa" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="일본어" />
+            <RadioButton android:id="@+id/langEn" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="영어" />
+        </RadioGroup>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingTop="20dp"
+            android:text="번역 엔진"
+            android:textStyle="bold" />
+
+        <RadioGroup
+            android:id="@+id/engineGroup"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+            <RadioButton android:id="@+id/engineClaude" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Claude API (고품질, 유료, 인터넷 필요)" />
+            <RadioButton android:id="@+id/engineLocal" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="기기 내 번역 (무료, 오프라인, 품질 낮음)" />
+        </RadioGroup>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingTop="12dp"
+            android:text="Claude API 키" />
+
+        <EditText
+            android:id="@+id/apiKey"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="sk-ant-..."
+            android:inputType="textPassword"
+            android:importantForAutofill="no" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Claude 모델" />
+
+        <EditText
+            android:id="@+id/model"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:inputType="text"
+            android:importantForAutofill="no" />
+
+        <Button
+            android:id="@+id/save"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="저장" />
+
+        <Button
+            android:id="@+id/downloadModels"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="기기 내 번역 모델 미리 받기 (Wi-Fi 권장)" />
+
+        <TextView
+            android:id="@+id/versionInfo"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingTop="24dp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/checkUpdate"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="업데이트 확인" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingTop="24dp"
+            android:lineSpacingExtra="4dp"
+            android:text="사용법\n• 서비스를 켜면 화면 가장자리에 동그란 버튼이 생깁니다.\n• 만화를 보다가 화면이 멈추면 자동으로 번역해 말풍선 위에 덮어 줍니다. 스크롤하거나 페이지를 넘기면 번역이 사라지고 새 화면을 다시 번역합니다.\n• 버튼 탭: 일시정지/재개 (회색 = 정지)\n• 버튼 길게 누르기: 현재 화면 다시 번역\n• 버튼 드래그: 위치 이동\n• 버튼 색: 초록 = 대기, 주황 = 번역 중, 빨강 = 오류" />
+    </LinearLayout>
+</ScrollView>

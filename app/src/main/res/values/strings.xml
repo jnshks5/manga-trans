@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">만화 역식</string>
+    <string name="service_label">만화 역식 (자동 번역)</string>
+    <string name="service_desc">화면을 캡처해 만화 말풍선의 대사를 한국어로 번역하고, 원래 말풍선 위에 덮어 보여줍니다. 캡처한 화면은 번역에만 쓰며, Claude 엔진을 고르면 번역을 위해 Anthropic 서버로 전송됩니다.</string>
+</resources>
