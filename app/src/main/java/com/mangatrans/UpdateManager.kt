@@ -1,28 +1,36 @@
 package com.mangatrans
 
-import android.app.PendingIntent
+import android.app.DownloadManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageInstaller
 import android.net.Uri
-import android.provider.Settings
-import android.util.Log
-import android.widget.Toast
+import android.os.Environment
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * GitHub Releases 에서 새 버전을 찾아 내려받고 설치합니다.
- * 저장소는 빌드할 때 BuildConfig.UPDATE_REPO 로 정해집니다.
+ * GitHub Releases 에서 새 버전을 찾아 Android 다운로드 관리자로 내려받습니다.
+ *
+ * 이 앱은 직접 설치하지 않습니다(앱 설치 권한 없음). 사용자가 다운로드 완료 알림을 탭하면
+ * Android 가 설치 화면을 엽니다. 업데이트가 끝나면 [UpdateCleanupReceiver] 가 받은 APK 를 지웁니다.
  */
 class UpdateManager(private val context: Context) {
 
     data class Release(val version: String, val apkUrl: String, val apkSize: Long, val notes: String)
+
+    sealed class DownloadState {
+        data object None : DownloadState()
+        data class Running(val percent: Int) : DownloadState()
+        data object Done : DownloadState()
+        data object Failed : DownloadState()
+    }
+
+    private val dm = context.getSystemService(DownloadManager::class.java)
+    private val prefs = context.getSharedPreferences("update", Context.MODE_PRIVATE)
 
     /** 지금 버전보다 새 Release 가 있으면 돌려주고, 없으면 null. */
     suspend fun checkLatest(): Release? = withContext(Dispatchers.IO) {
@@ -55,78 +63,63 @@ class UpdateManager(private val context: Context) {
         }
     }
 
-    /** "출처를 알 수 없는 앱 설치" 권한이 있는지. 없으면 [openInstallPermissionSettings] 로 허용받습니다. */
-    fun canInstall() = context.packageManager.canRequestPackageInstalls()
-
-    fun openInstallPermissionSettings() {
-        context.startActivity(
-            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
+    /** 다운로드 관리자에 APK 다운로드를 맡깁니다. 완료 알림을 탭하면 설치 화면이 열립니다. */
+    fun startDownload(release: Release) {
+        removeDownloaded() // 이전에 받아 둔 APK 정리
+        val request = DownloadManager.Request(Uri.parse(release.apkUrl))
+            .setTitle("만화 역식 v${release.version}")
+            .setDescription("다운로드가 끝나면 이 알림을 눌러 설치하세요")
+            .setMimeType(APK_MIME)
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "MangaTrans-v${release.version}.apk")
+        val id = dm.enqueue(request)
+        prefs.edit().putLong(KEY_ID, id).putString(KEY_VERSION, release.version).apply()
     }
 
-    /** APK 를 내려받습니다. onProgress 는 0~100. */
-    suspend fun download(release: Release, onProgress: (Int) -> Unit): File = withContext(Dispatchers.IO) {
-        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-        dir.listFiles()?.forEach { it.delete() }
-        val out = File(dir, "update-${release.version}.apk")
-        var conn = URL(release.apkUrl).openConnection() as HttpURLConnection
-        conn.instanceFollowRedirects = true
-        conn.connectTimeout = 15_000
-        conn.readTimeout = 60_000
-        try {
-            if (conn.responseCode != 200) throw IllegalStateException("다운로드 실패 (${conn.responseCode})")
-            val total = conn.contentLengthLong.takeIf { it > 0 } ?: release.apkSize
-            conn.inputStream.use { input ->
-                out.outputStream().use { output ->
-                    val buf = ByteArray(64 * 1024)
-                    var done = 0L
-                    var last = -1
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        output.write(buf, 0, n)
-                        done += n
-                        if (total > 0) {
-                            val p = (done * 100 / total).toInt()
-                            if (p != last) {
-                                last = p
-                                withContext(Dispatchers.Main) { onProgress(p) }
-                            }
-                        }
-                    }
+    /** 내려받는 중인(또는 받아 둔) 버전. */
+    val downloadingVersion: String? get() = prefs.getString(KEY_VERSION, null)
+
+    fun downloadState(): DownloadState {
+        val id = prefs.getLong(KEY_ID, -1)
+        if (id < 0) return DownloadState.None
+        dm.query(DownloadManager.Query().setFilterById(id))?.use { c ->
+            if (!c.moveToFirst()) return DownloadState.None
+            return when (c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))) {
+                DownloadManager.STATUS_SUCCESSFUL -> DownloadState.Done
+                DownloadManager.STATUS_FAILED -> DownloadState.Failed
+                else -> {
+                    val done = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                    val total = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                    DownloadState.Running(if (total > 0) (done * 100 / total).toInt() else 0)
                 }
             }
-        } finally {
-            conn.disconnect()
         }
-        out
+        return DownloadState.None
     }
 
-    /** 내려받은 APK 로 설치를 시작합니다. Android 가 설치 확인 창을 띄웁니다. */
-    suspend fun install(apk: File) = withContext(Dispatchers.IO) {
-        val installer = context.packageManager.packageInstaller
-        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
-            setAppPackageName(context.packageName)
-        }
-        val sessionId = installer.createSession(params)
-        installer.openSession(sessionId).use { session ->
-            apk.inputStream().use { input ->
-                session.openWrite("update.apk", 0, apk.length()).use { output ->
-                    input.copyTo(output)
-                    session.fsync(output)
-                }
-            }
-            val intent = Intent(context, InstallResultReceiver::class.java)
-            val pending = PendingIntent.getBroadcast(
-                context, sessionId, intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
-            )
-            session.commit(pending.intentSender)
-        }
+    /** Android 다운로드 목록을 엽니다. 받은 APK 를 눌러 설치할 수 있습니다. */
+    fun openDownloads() {
+        context.startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /** 받아 둔 APK 를 지웁니다(다운로드 관리자 기록과 파일 모두). */
+    fun removeDownloaded() {
+        val id = prefs.getLong(KEY_ID, -1)
+        if (id >= 0) runCatching { dm.remove(id) }
+        prefs.edit().remove(KEY_ID).remove(KEY_VERSION).apply()
+    }
+
+    /** 이미 설치를 마친 버전의 APK 가 남아 있으면 지웁니다. */
+    fun cleanupIfInstalled() {
+        val v = downloadingVersion ?: return
+        if (compareVersions(v, BuildConfig.VERSION_NAME) <= 0) removeDownloaded()
     }
 
     companion object {
+        private const val APK_MIME = "application/vnd.android.package-archive"
+        private const val KEY_ID = "downloadId"
+        private const val KEY_VERSION = "downloadVersion"
+
         /** "1.2.10" 과 "1.2.9" 처럼 숫자 단위로 비교합니다. */
         fun compareVersions(a: String, b: String): Int {
             val pa = a.split(".").map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
@@ -140,24 +133,11 @@ class UpdateManager(private val context: Context) {
     }
 }
 
-/** 설치 진행 결과를 받습니다. 사용자 확인이 필요하면 Android 설치 확인 창을 엽니다. */
-class InstallResultReceiver : BroadcastReceiver() {
+/** 앱이 새 버전으로 바뀌면(앱을 열지 않아도) Android 가 호출합니다. 받아 둔 APK 를 지웁니다. */
+class UpdateCleanupReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        when (val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
-            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                @Suppress("DEPRECATION")
-                val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
-                context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }
-            PackageInstaller.STATUS_SUCCESS -> {}
-            else -> {
-                val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
-                Log.w("MangaTrans", "install failed: $status $msg")
-                val hint = if (status == PackageInstaller.STATUS_FAILURE_CONFLICT ||
-                    status == PackageInstaller.STATUS_FAILURE_INCOMPATIBLE
-                ) " (서명 키가 다른 버전이 설치되어 있으면 기존 앱을 지우고 새로 설치해야 합니다)" else ""
-                Toast.makeText(context, "업데이트 설치 실패: ${msg ?: status}$hint", Toast.LENGTH_LONG).show()
-            }
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            UpdateManager(context).cleanupIfInstalled()
         }
     }
 }

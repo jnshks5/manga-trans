@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : Activity() {
@@ -77,9 +78,16 @@ class MainActivity : Activity() {
     private fun setupUpdate() {
         findViewById<TextView>(R.id.versionInfo).text = "현재 버전 v${BuildConfig.VERSION_NAME}"
         updateButton = findViewById(R.id.checkUpdate)
+        updater.cleanupIfInstalled()
         updateButton.setOnClickListener {
-            val release = pendingRelease
-            if (release == null) checkForUpdate(manual = true) else confirmUpdate(release)
+            when (updater.downloadState()) {
+                is UpdateManager.DownloadState.Done -> updater.openDownloads()
+                is UpdateManager.DownloadState.Running -> toast("내려받는 중입니다. 끝나면 알림을 눌러 설치하세요")
+                else -> {
+                    val release = pendingRelease
+                    if (release == null) checkForUpdate(manual = true) else confirmUpdate(release)
+                }
+            }
         }
         checkForUpdate(manual = false)
     }
@@ -93,7 +101,7 @@ class MainActivity : Activity() {
                 val release = updater.checkLatest()
                 pendingRelease = release
                 if (release != null) {
-                    updateButton.text = "새 버전 v${release.version} 설치"
+                    updateButton.text = "새 버전 v${release.version} 받기"
                     if (manual) confirmUpdate(release)
                 } else {
                     updateButton.text = "업데이트 확인"
@@ -104,6 +112,7 @@ class MainActivity : Activity() {
                 if (manual) toast("업데이트 확인 실패: ${e.message}")
             } finally {
                 updateButton.isEnabled = true
+                refreshDownloadState()
             }
         }
     }
@@ -112,32 +121,49 @@ class MainActivity : Activity() {
         val sizeMb = if (release.apkSize > 0) " (%.0fMB)".format(release.apkSize / 1_048_576.0) else ""
         AlertDialog.Builder(this)
             .setTitle("v${release.version} 업데이트$sizeMb")
-            .setMessage(release.notes.ifBlank { "새 버전이 있습니다." }.take(1500))
-            .setPositiveButton("업데이트") { _, _ -> startUpdate(release) }
+            .setMessage(
+                release.notes.ifBlank { "새 버전이 있습니다." }.take(1500) +
+                    "\n\n내려받기가 끝나면 알림을 눌러 설치해 주세요. 설치가 끝나면 받은 파일은 자동으로 지워집니다."
+            )
+            .setPositiveButton("내려받기") { _, _ ->
+                try {
+                    updater.startDownload(release)
+                    refreshDownloadState()
+                } catch (e: Exception) {
+                    toast("내려받기 실패: ${e.message}")
+                }
+            }
             .setNegativeButton("나중에", null)
             .show()
     }
 
-    private fun startUpdate(release: UpdateManager.Release) {
-        if (!updater.canInstall()) {
-            toast("'이 출처의 앱 허용'을 켠 뒤 돌아와서 다시 눌러 주세요")
-            updater.openInstallPermissionSettings()
-            return
-        }
+    /** 다운로드 진행 상황을 버튼에 보여줍니다. 내려받는 동안 0.5초마다 갱신합니다. */
+    private fun refreshDownloadState() {
+        if (updating) return
         updating = true
-        updateButton.isEnabled = false
         scope.launch {
             try {
-                val apk = updater.download(release) { p -> updateButton.text = "내려받는 중... $p%" }
-                updateButton.text = "설치 준비 중..."
-                updater.install(apk)
-                updateButton.text = "새 버전 v${release.version} 설치"
-            } catch (e: Exception) {
-                toast("업데이트 실패: ${e.message}")
-                updateButton.text = "새 버전 v${release.version} 설치"
+                while (true) {
+                    val version = updater.downloadingVersion ?: break
+                    when (val st = updater.downloadState()) {
+                        is UpdateManager.DownloadState.Running ->
+                            updateButton.text = "v$version 내려받는 중... ${st.percent}%"
+                        is UpdateManager.DownloadState.Done -> {
+                            updateButton.text = "v$version 설치 (다운로드 목록 열기)"
+                            break
+                        }
+                        is UpdateManager.DownloadState.Failed -> {
+                            updater.removeDownloaded()
+                            updateButton.text = "새 버전 v$version 받기"
+                            toast("내려받기에 실패했습니다. 다시 시도해 주세요")
+                            break
+                        }
+                        is UpdateManager.DownloadState.None -> break
+                    }
+                    delay(500)
+                }
             } finally {
                 updating = false
-                updateButton.isEnabled = true
             }
         }
     }
